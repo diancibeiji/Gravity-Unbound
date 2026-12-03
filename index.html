@@ -166,6 +166,27 @@
       transition: background .2s, transform .2s;
     }
     .nav-action:hover { background: rgba(101, 230, 255, .14); transform: translateY(-1px); }
+    .nav-tools { display: flex; align-items: center; gap: 8px; }
+    .sound-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      flex: none;
+      border: 1px solid var(--line-bright);
+      border-radius: 10px;
+      background: rgba(101, 230, 255, .06);
+      color: var(--cyan-soft);
+      transition: background .2s, color .2s, transform .2s;
+    }
+    .sound-toggle:hover { background: rgba(101, 230, 255, .14); transform: translateY(-1px); }
+    .sound-toggle svg { width: 16px; height: 16px; }
+    .sound-toggle .wave, .sound-toggle .slash { transition: opacity .2s; }
+    .sound-toggle .slash { opacity: 0; }
+    .sound-toggle[aria-pressed="false"] { color: var(--muted); }
+    .sound-toggle[aria-pressed="false"] .wave { opacity: 0; }
+    .sound-toggle[aria-pressed="false"] .slash { opacity: 1; }
 
     .hero {
       min-height: 100svh;
@@ -761,6 +782,9 @@
       .brand-sub { display: none; }
       .brand-name { font-size: 12px; }
       .nav-action { font-size: 11px; padding: 7px 10px; }
+      .nav-tools { gap: 6px; }
+      .sound-toggle { width: 30px; height: 30px; border-radius: 9px; }
+      .sound-toggle svg { width: 14px; height: 14px; }
       .glass, .stats-grid, .nav, .hero-data {
         backdrop-filter: none;
         -webkit-backdrop-filter: none;
@@ -807,6 +831,10 @@
       .orbit-visual { padding: 19px; min-height: 350px; }
       #orbit-svg { height: 280px; }
       .orbit-controls { padding: 24px; }
+      .third-derivation { padding: 22px; }
+      .third-step { grid-template-columns: 24px 1fr; gap: 10px; padding: 11px 12px; }
+      .third-step .equation { font-size: 15px; }
+      .derivation-body, .derivation-body > *, .steps, .steps > *, .step, .step > *, .third-steps, .third-steps > *, .third-step > * { min-width: 0; }
       .footer-inner { align-items: flex-start; flex-direction: column; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -857,7 +885,17 @@
       <a href="#laboratory">速度实验</a>
       <a href="#significance">研究意义</a>
     </div>
-    <button class="nav-action" id="nav-launch" type="button">任务控制 ↗</button>
+    <div class="nav-tools">
+      <button class="sound-toggle" id="sound-toggle" type="button" aria-pressed="true" aria-label="关闭音效" title="关闭音效">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 9.6h3.3L12 5.5v13l-4.7-4.1H4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          <path class="wave" d="M15.4 9.3a3.9 3.9 0 0 1 0 5.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="wave" d="M18 6.7a7.6 7.6 0 0 1 0 10.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <path class="slash" d="M4.6 19.4 19.4 4.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button class="nav-action" id="nav-launch" type="button">任务控制 ↗</button>
+    </div>
   </nav>
 
   <main class="page" id="top">
@@ -1438,6 +1476,223 @@
       });
       updateOrbit();
 
+      // Launch audio (synthesized with Web Audio, no external assets)
+      const sfx = (() => {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        const storageKey = "gravity-unbound-sound";
+        let ctx = null;
+        let master = null;
+        let noiseBuffer = null;
+        let rumble = null;
+        let hushed = false;
+        let muted = false;
+        let lastRumbleLevel = -1;
+        try {
+          muted = window.localStorage.getItem(storageKey) === "off";
+        } catch (error) {
+          muted = false;
+        }
+
+        const resume = () => {
+          if (!AudioContextClass) return null;
+          if (!ctx) {
+            ctx = new AudioContextClass();
+            master = ctx.createGain();
+            master.gain.value = muted ? 0 : 0.55;
+            master.connect(ctx.destination);
+            const length = Math.floor(ctx.sampleRate * 2);
+            noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+            const channel = noiseBuffer.getChannelData(0);
+            let last = 0;
+            let peak = 0;
+            for (let i = 0; i < length; i++) {
+              last = (last + 0.025 * (Math.random() * 2 - 1)) / 1.025;
+              channel[i] = last;
+              const magnitude = Math.abs(last);
+              if (magnitude > peak) peak = magnitude;
+            }
+            const scale = peak > 0 ? 0.9 / peak : 1;
+            for (let i = 0; i < length; i++) channel[i] *= scale;
+          }
+          if (ctx.state === "suspended") ctx.resume();
+          return ctx;
+        };
+
+        const tone = (options) => {
+          const c = resume();
+          if (!c) return;
+          const { freq = 880, dur = 0.14, vol = 0.2, type = "sine", slide = 0, delay = 0 } = options || {};
+          const start = c.currentTime + delay;
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, start);
+          if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, freq * slide), start + dur);
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), start + 0.014);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+          osc.connect(gain).connect(master);
+          osc.start(start);
+          osc.stop(start + dur + 0.03);
+        };
+
+        const noiseBurst = (options) => {
+          const c = resume();
+          if (!c) return;
+          const { dur = 0.3, freq = 700, sweepTo = 0, q = 1, vol = 0.3, type = "bandpass", delay = 0 } = options || {};
+          const start = c.currentTime + delay;
+          const source = c.createBufferSource();
+          source.buffer = noiseBuffer;
+          source.loop = true;
+          const filter = c.createBiquadFilter();
+          filter.type = type;
+          filter.Q.value = q;
+          filter.frequency.setValueAtTime(freq, start);
+          if (sweepTo) filter.frequency.exponentialRampToValueAtTime(sweepTo, start + dur);
+          const gain = c.createGain();
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.exponentialRampToValueAtTime(vol, start + Math.min(0.07, dur * 0.25));
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+          source.connect(filter).connect(gain).connect(master);
+          source.start(start);
+          source.stop(start + dur + 0.05);
+        };
+
+        const startRumble = () => {
+          const c = resume();
+          if (!c || rumble) return;
+          const source = c.createBufferSource();
+          source.buffer = noiseBuffer;
+          source.loop = true;
+          const highpass = c.createBiquadFilter();
+          highpass.type = "highpass";
+          highpass.frequency.value = 32;
+          const filter = c.createBiquadFilter();
+          filter.type = "lowpass";
+          filter.frequency.value = 260;
+          filter.Q.value = 0.9;
+          const body = c.createBiquadFilter();
+          body.type = "peaking";
+          body.frequency.value = 120;
+          body.Q.value = 1.2;
+          body.gain.value = 6;
+          const gain = c.createGain();
+          gain.gain.value = 0;
+          source.connect(highpass).connect(filter).connect(body).connect(gain).connect(master);
+
+          const sub = c.createOscillator();
+          sub.type = "sine";
+          sub.frequency.value = 44;
+          const subGain = c.createGain();
+          subGain.gain.value = 0;
+          sub.connect(subGain).connect(master);
+
+          const lfo = c.createOscillator();
+          lfo.type = "sine";
+          lfo.frequency.value = 0.17;
+          const lfoGain = c.createGain();
+          lfoGain.gain.value = 70;
+          lfo.connect(lfoGain).connect(filter.frequency);
+
+          source.start();
+          sub.start();
+          lfo.start();
+          lastRumbleLevel = -1;
+          rumble = { source, sub, lfo, gain, subGain, filter };
+        };
+
+        const stopRumble = () => {
+          if (!ctx || !rumble) return;
+          const current = rumble;
+          rumble = null;
+          lastRumbleLevel = -1;
+          const now = ctx.currentTime;
+          current.gain.gain.cancelScheduledValues(now);
+          current.gain.gain.setTargetAtTime(0, now, 0.09);
+          current.subGain.gain.cancelScheduledValues(now);
+          current.subGain.gain.setTargetAtTime(0, now, 0.09);
+          [current.source, current.sub, current.lfo].forEach((node) => {
+            try {
+              node.stop(now + 0.6);
+            } catch (error) {
+              /* already stopped */
+            }
+          });
+        };
+
+        const setRumble = (level) => {
+          if (!ctx || !rumble || hushed) return;
+          const target = Math.max(0, Math.min(level, 1));
+          if (Math.abs(target - lastRumbleLevel) < 0.015) return;
+          lastRumbleLevel = target;
+          const now = ctx.currentTime;
+          rumble.gain.gain.setTargetAtTime(target * 0.4, now, 0.1);
+          rumble.subGain.gain.setTargetAtTime(target * 0.12, now, 0.12);
+          rumble.filter.frequency.setTargetAtTime(240 + target * 620, now, 0.18);
+          rumble.sub.frequency.setTargetAtTime(42 + target * 10, now, 0.25);
+        };
+
+        return {
+          begin() {
+            resume();
+            stopRumble();
+            hushed = false;
+          },
+          countdown(count) {
+            const final = count <= 1;
+            tone({ freq: final ? 880 : 620, dur: final ? 0.22 : 0.12, vol: 0.14, type: "triangle" });
+            tone({ freq: final ? 1320 : 930, dur: final ? 0.2 : 0.1, vol: 0.05, type: "sine" });
+          },
+          ignition() {
+            resume();
+            tone({ freq: 130, dur: 1, vol: 0.32, type: "sine", slide: 0.34 });
+            tone({ freq: 74, dur: 1.3, vol: 0.24, type: "sine", slide: 0.6 });
+            noiseBurst({ dur: 1.1, freq: 260, sweepTo: 1500, q: 0.8, vol: 0.28 });
+            startRumble();
+            setRumble(0.55);
+          },
+          separation() {
+            noiseBurst({ dur: 0.22, freq: 1600, sweepTo: 320, q: 1.8, vol: 0.24 });
+            tone({ freq: 190, dur: 0.26, vol: 0.15, type: "triangle", slide: 0.45 });
+          },
+          finish() {
+            stopRumble();
+            [523.25, 659.25, 783.99, 1046.5].forEach((freq, index) => {
+              tone({ freq, dur: 0.5, vol: 0.09, type: "triangle", delay: index * 0.09 });
+            });
+            noiseBurst({ dur: 0.5, freq: 3200, sweepTo: 6200, q: 0.7, vol: 0.035, type: "highpass", delay: 0.04 });
+          },
+          setRumble,
+          hush() {
+            if (hushed) return;
+            hushed = true;
+            if (!ctx || !rumble) return;
+            const now = ctx.currentTime;
+            rumble.gain.gain.setTargetAtTime(0, now, 0.06);
+            rumble.subGain.gain.setTargetAtTime(0, now, 0.06);
+          },
+          wake() {
+            if (!hushed) return;
+            hushed = false;
+            lastRumbleLevel = -1;
+          },
+          isMuted() {
+            return muted;
+          },
+          toggle() {
+            muted = !muted;
+            try {
+              window.localStorage.setItem(storageKey, muted ? "off" : "on");
+            } catch (error) {
+              /* storage unavailable */
+            }
+            if (!muted && ctx) resume();
+            if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : 0.55, ctx.currentTime, 0.04);
+            return muted;
+          }
+        };
+      })();
+
       // 3D scene
       const canvas = document.getElementById("space-canvas");
       const fallback = document.getElementById("webgl-fallback");
@@ -1449,6 +1704,19 @@
       };
       document.getElementById("launch-btn").addEventListener("click", startLaunch);
       document.getElementById("nav-launch").addEventListener("click", startLaunch);
+
+      const soundToggle = document.getElementById("sound-toggle");
+      const syncSoundToggle = () => {
+        const on = !sfx.isMuted();
+        soundToggle.setAttribute("aria-pressed", String(on));
+        soundToggle.setAttribute("aria-label", on ? "关闭音效" : "开启音效");
+        soundToggle.title = on ? "关闭音效" : "开启音效";
+      };
+      soundToggle.addEventListener("click", () => {
+        sfx.toggle();
+        syncSoundToggle();
+      });
+      syncSoundToggle();
 
       const missionConfig = {
         orbit: { label: "近地轨道", english: "ORBIT INSERTION", speed: 7.91, hudSpeed: "7.9", foot: "约 28,470 km/h", toast: "入轨成功，正在绕地球运行", stage: "轨道注入" },
@@ -1749,7 +2017,7 @@
         warpLines.visible = false;
         scene.add(warpLines);
 
-        const launchState = { active: false, complete: false, start: 0, duration: 9000, mission: "earth", separated: false, separationTime: 0, orbitAngle: Math.PI / 2 };
+        const launchState = { active: false, complete: false, start: 0, duration: 9000, mission: "earth", separated: false, separationTime: 0, orbitAngle: Math.PI / 2, ignited: false, countdown: 0 };
         const launchPoint = new THREE.Vector3();
         const launchDirection = new THREE.Vector3();
         const upAxis = new THREE.Vector3(0, 1, 0);
@@ -1774,6 +2042,9 @@
           launchState.mission = currentMission;
           launchState.separated = false;
           launchState.orbitAngle = Math.PI / 2;
+          launchState.ignited = false;
+          launchState.countdown = 0;
+          sfx.begin();
           rocket.visible = false;
           booster.visible = true;
           detachedBooster.visible = false;
@@ -1852,9 +2123,13 @@
         if ("IntersectionObserver" in window) {
           const sceneObserver = new IntersectionObserver((entries) => {
             sceneVisible = entries[0].isIntersecting;
+            if (!sceneVisible) sfx.hush();
           }, { threshold: 0.01 });
           sceneObserver.observe(document.querySelector(".hero"));
         }
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) sfx.hush();
+        });
 
         let frameInterval = 1000 / 45;
         const updateResponsiveScene = () => {
@@ -1889,7 +2164,12 @@
         const animate = () => {
           requestAnimationFrame(animate);
           const now = performance.now();
-          if (!sceneVisible || document.hidden || now - lastRenderTime < frameInterval) return;
+          if (!sceneVisible || document.hidden) {
+            sfx.hush();
+            return;
+          }
+          sfx.wake();
+          if (now - lastRenderTime < frameInterval) return;
           lastRenderTime = now;
           const elapsed = clock.getElapsedTime();
           pointer.x += (pointer.targetX - pointer.x) * 0.025;
@@ -1918,11 +2198,23 @@
               countdownElement.textContent = String(count);
               hudStage.textContent = `T-${Math.ceil((countdownDuration - since) / 1000)} 秒`;
               cameraShake = 0.003;
+              if (count !== launchState.countdown) {
+                launchState.countdown = count;
+                sfx.countdown(count);
+              }
             } else {
               countdownElement.classList.remove("active");
+              if (!launchState.ignited) {
+                launchState.ignited = true;
+                sfx.ignition();
+              }
               rocket.visible = true;
               exhaust.visible = true;
               const t = Math.min((since - countdownDuration) / launchState.duration, 1);
+              const thrust = t < 0.78
+                ? Math.min(1, 0.42 + t * 2.2) * (t > 0.58 ? Math.max(0, 1 - (t - 0.58) / 0.2) : 1)
+                : 0;
+              sfx.setRumble(thrust);
               const eased = 1 - Math.pow(1 - t, 2);
               const startRadius = earthRadius * earthGroup.scale.x + 0.08;
               let radius = startRadius;
@@ -1975,6 +2267,7 @@
               if (t > 0.28 && !launchState.separated) {
                 launchState.separated = true;
                 launchState.separationTime = now;
+                sfx.separation();
                 booster.visible = false;
                 detachedBooster.visible = true;
                 detachedBooster.position.copy(rocket.position);
@@ -2015,6 +2308,7 @@
 
               if (t >= 1) {
                 launchState.active = false;
+                sfx.finish();
                 launchState.complete = launchState.mission === "orbit";
                 countdownElement.classList.remove("active");
                 exhaust.visible = false;
